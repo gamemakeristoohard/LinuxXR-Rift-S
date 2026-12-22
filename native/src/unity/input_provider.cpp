@@ -337,7 +337,7 @@ UnitySubsystemErrorCode UNITY_INTERFACE_API Input_UpdateDeviceConfig(UnitySubsys
 }
 
 UnitySubsystemErrorCode UNITY_INTERFACE_API Input_HandleRecenter(UnitySubsystemHandle, void*) {
-  LXR_INFO("Recenter requested - on WiVRn/Quest, long-press the Meta button");
+  LXR_INFO("Recenter requested - use the recenter/reset view function of SteamVR; on WiVRn/Quest, long-press the Meta button");
   return kUnitySubsystemErrorCodeSuccess;
 }
 

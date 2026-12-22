@@ -27,12 +27,14 @@ enum class TrackingOrigin { Device, Floor };
 struct XrContextConfig {
   std::string appName = "LinuxXR";
   std::string engineName = "Unity";
-  std::string runtimePreference = "auto";  // "auto" | "wivrn" | "monado" | "active" | path
+  std::string runtimePreference = "auto";  // "auto" | "steamvr" | "wivrn" | "monado" | "active" | path
   TrackingOrigin origin = TrackingOrigin::Floor;
   bool requestHandTracking = false;
   bool requestRefreshRate = true;
   // How long a throw-away probe instance may take before "no headset" is assumed (the runtime would block).
   int probeTimeoutMs = 3000;
+  // SteamVR: how long xrCreateInstance may take (about 2 s is normal) before giving up without blocking the Editor.
+  int steamVRTimeoutMs = 15000;
 };
 
 struct VulkanBinding {

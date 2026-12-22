@@ -1,5 +1,10 @@
 # Third-party notices
 
+## Modified version
+
+LinuxXR-Rift-S is a modified version of LinuxXR, changed in December 2026 (see [CHANGELOG.md](CHANGELOG.md), `0.3.4-rifts.1`). It keeps LinuxXR's
+license, copyright notices and additional permission. LinuxXR is Copyright (C) 2026 Tyroonis.
+
 ## LinuxXR license
 
 LinuxXR itself is licensed under the GNU General Public License, version 3 or (at your option) any later version

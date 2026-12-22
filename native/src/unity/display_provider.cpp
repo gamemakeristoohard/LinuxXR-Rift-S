@@ -572,7 +572,7 @@ UnitySubsystemErrorCode UNITY_INTERFACE_API Gfx_PopulateNextFrameDesc(UnitySubsy
   }
   if (!c.sessionReady) return kUnitySubsystemErrorCodeSuccess;
   if (c.xr.lossPending()) {
-    c.setError("Lost connection to the headset - exit Play Mode, check WiVRn/Quest and press Play again");
+    c.setError("Lost connection to the headset - exit Play Mode, check SteamVR (or WiVRn) and press Play again");
     return kUnitySubsystemErrorCodeSuccess;
   }
 
@@ -876,7 +876,7 @@ UnitySubsystemErrorCode UNITY_INTERFACE_API Lifecycle_Start(UnitySubsystemHandle
     if (c.xr.unavailable())
       LXR_WARN("VR not started (no headset / runtime) - Play Mode runs without VR.");
     else
-      LXR_ERROR("Display failed to start - see the previous message (Vulkan? WiVRn running? Quest connected?).");
+      LXR_ERROR("Display failed to start - see the previous message (Vulkan? SteamVR or WiVRn running? Headset connected?).");
     releaseSession(0);
     return kUnitySubsystemErrorCodeFailure;
   }

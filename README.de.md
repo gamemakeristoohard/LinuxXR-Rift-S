@@ -2,6 +2,8 @@
 
 [English](README.md) | **Deutsch**
 
+> Geänderte Version für SteamVR und die Oculus Rift S, siehe [README.md](README.md). Dieser Text beschreibt das ursprüngliche LinuxXR für die Quest.
+
 **Im Unity-6-Editor unter Linux auf Play drücken, und die Szene läuft auf deiner Meta Quest.** LinuxXR ist ein nativer Unity-XR-Provider
 (`libLinuxXR.so` + das UPM-Paket `com.tyroonis.xr.linuxopenxr`), der den Play Mode des Editors über
 [WiVRn](https://github.com/WiVRn/WiVRn) per WLAN oder USB auf eine Quest streamt. Ohne SteamVR, ohne Meta Quest Link. Weil das Spiel im

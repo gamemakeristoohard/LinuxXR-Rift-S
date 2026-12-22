@@ -30,6 +30,7 @@ done
 NATIVE="$PKG_SRC/Runtime/Native~"   # "~": ignored by Unity; the Editor code installs it into Assets/LinuxXR
 [[ -f "$NATIVE/libLinuxXR.so" ]] || { echo "✘ $NATIVE/libLinuxXR.so missing - run ./scripts/build-native.sh first" >&2; exit 1; }
 [[ -f "$NATIVE/libopenxr_loader.so.1" ]] || { echo "✘ $NATIVE/libopenxr_loader.so.1 missing" >&2; exit 1; }
+[[ -f "$NATIVE/libVkLayer_linuxxr_steamvr.so" ]] || { echo "✘ $NATIVE/libVkLayer_linuxxr_steamvr.so missing - run ./scripts/build-native.sh first" >&2; exit 1; }
 command -v python3 >/dev/null || { echo "✘ python3 missing" >&2; exit 1; }
 
 VERSION="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["version"])' "$PKG_SRC/package.json")"
@@ -46,7 +47,7 @@ cp "$REPO/CHANGELOG.md" "$P/CHANGELOG.md"
 [[ -f "$REPO/THIRD_PARTY_NOTICES.md" ]] && cp "$REPO/THIRD_PARTY_NOTICES.md" "$P/THIRD_PARTY_NOTICES.md"
 
 # Ship the plugin without debug info (the build tree keeps the copy with symbols)
-if command -v strip >/dev/null; then strip --strip-debug "$P/Runtime/Native~/libLinuxXR.so"; fi
+if command -v strip >/dev/null; then strip --strip-debug "$P/Runtime/Native~/libLinuxXR.so" "$P/Runtime/Native~/libVkLayer_linuxxr_steamvr.so"; fi
 
 # Every file needs a .meta in an immutable package
 python3 "$SCRIPT_DIR/ensure-metas.py" "$P" >/dev/null

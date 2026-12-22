@@ -94,6 +94,61 @@ XrResult probeHeadset(int timeoutMs) {
   return st->result;
 }
 
+// ---- SteamVR: bounded xrCreateInstance --------------------------------------------------------------------
+// SteamVR does not wait for a headset (xrGetSystem answers XR_ERROR_FORM_FACTOR_UNAVAILABLE), but connecting takes about
+// two seconds - so no throw-away instance and no 3 s limit. xrCreateInstance runs once, on a worker thread, and the
+// instance is kept. If SteamVR hangs, Play continues without VR and the late instance is destroyed by the worker.
+struct CreateState {
+  std::mutex m;
+  std::condition_variable cv;
+  bool done = false, abandoned = false;
+  XrResult result = XR_SUCCESS;
+  XrInstance instance = XR_NULL_HANDLE;
+  XrInstanceCreateInfo info{XR_TYPE_INSTANCE_CREATE_INFO};
+  std::vector<std::string> extensions;
+  std::vector<const char*> extensionPtrs;
+};
+
+XrResult createInstanceBounded(const XrInstanceCreateInfo& info, const std::vector<std::string>& extensions,
+                               int timeoutMs, XrInstance& out) {
+  PFN_xrGetInstanceProcAddr gipa = xr().xrGetInstanceProcAddr;
+  PFN_xrCreateInstance create = xr().xrCreateInstance;
+  auto st = std::make_shared<CreateState>();
+  st->info = info;
+  st->extensions = extensions;
+  for (auto& e : st->extensions) st->extensionPtrs.push_back(e.c_str());
+  st->info.enabledExtensionCount = static_cast<uint32_t>(st->extensionPtrs.size());
+  st->info.enabledExtensionNames = st->extensionPtrs.data();
+  g_probeRunning = true;
+  std::thread([st, gipa, create] {
+    XrInstance inst = XR_NULL_HANDLE;
+    XrResult r = create(&st->info, &inst);
+    bool abandoned;
+    {
+      std::lock_guard<std::mutex> l(st->m);
+      st->result = r;
+      st->instance = inst;
+      st->done = true;
+      abandoned = st->abandoned;
+    }
+    if (abandoned && XR_SUCCEEDED(r)) {
+      PFN_xrDestroyInstance destroyInstance = nullptr;
+      gipa(inst, "xrDestroyInstance", reinterpret_cast<PFN_xrVoidFunction*>(&destroyInstance));
+      if (destroyInstance) destroyInstance(inst);
+    }
+    g_probeRunning = false;
+    st->cv.notify_all();
+  }).detach();
+
+  std::unique_lock<std::mutex> l(st->m);
+  if (!st->cv.wait_for(l, std::chrono::milliseconds(timeoutMs), [&] { return st->done; })) {
+    st->abandoned = true;
+    return XR_TIMEOUT_EXPIRED;
+  }
+  out = st->instance;
+  return st->result;
+}
+
 }  // namespace
 
 XrContext::~XrContext() { destroy(); }
@@ -130,7 +185,14 @@ bool XrContext::createInstance(const XrContextConfig& config) {
 
   runtime_ = selectRuntime(config.runtimePreference);
   if (runtime_.manifestPath.empty()) {
-    LXR_WARN("No OpenXR runtime found - Play continues without VR. Install/start WiVRn or set LINUXXR_RUNTIME.");
+    LXR_WARN("No OpenXR runtime found - Play continues without VR. Install/start SteamVR (or WiVRn) or set LINUXXR_RUNTIME.");
+    unavailable_ = true;
+    return false;
+  }
+  const bool steamVR = runtime_.kind == RuntimeKind::SteamVR;
+  // Not a single call into SteamVR's runtime while SteamVR is off: it would try to start SteamVR itself and block.
+  if (steamVR && !isRuntimeReachable(runtime_)) {
+    LXR_WARN("SteamVR is not running - Play continues without VR. %s", runtimeConnectHint(runtime_.kind));
     unavailable_ = true;
     return false;
   }
@@ -195,16 +257,25 @@ bool XrContext::createInstance(const XrContextConfig& config) {
   ci.enabledExtensionNames = extPtrs.data();
 
   // Never block the Editor: check with a throw-away instance on a worker thread whether a headset answers.
-  const XrResult probe = probeHeadset(config.probeTimeoutMs);
+  // (SteamVR: see createInstanceBounded.)
+  const XrResult probe = steamVR ? XR_SUCCESS : probeHeadset(config.probeTimeoutMs);
   if (probe == XR_TIMEOUT_EXPIRED || probe == XR_ERROR_FORM_FACTOR_UNAVAILABLE) {
-    LXR_WARN("No headset connected to the OpenXR runtime (%s) - Play continues without VR. "
-             "Connect the Quest in WiVRn and press Play again.",
-             probe == XR_TIMEOUT_EXPIRED ? "runtime waits for a headset" : xrResultName(probe));
+    LXR_WARN("No headset connected to the OpenXR runtime (%s) - Play continues without VR. %s",
+             probe == XR_TIMEOUT_EXPIRED ? "runtime waits for a headset" : xrResultName(probe),
+             runtimeConnectHint(runtime_.kind));
     unavailable_ = true;
     return false;
   }
 
-  r = xr().xrCreateInstance(&ci, &instance_);
+  r = steamVR ? createInstanceBounded(ci, enabledExtensions_, config.steamVRTimeoutMs, instance_)
+              : xr().xrCreateInstance(&ci, &instance_);
+  if (r == XR_TIMEOUT_EXPIRED) {
+    LXR_WARN("SteamVR did not answer within %d s - Play continues without VR. Restart SteamVR and press Play again.",
+             config.steamVRTimeoutMs / 1000);
+    unavailable_ = true;
+    instance_ = XR_NULL_HANDLE;
+    return false;
+  }
   if (XR_FAILED(r)) {
     if (r == XR_ERROR_RUNTIME_UNAVAILABLE || r == XR_ERROR_RUNTIME_FAILURE || r == XR_ERROR_INITIALIZATION_FAILED) {
       LXR_WARN("OpenXR runtime not reachable (%s) - Play continues without VR. %s", xrResultName(r),
@@ -233,8 +304,8 @@ bool XrContext::createInstance(const XrContextConfig& config) {
   r = xr().xrGetSystem(instance_, &sgi, &systemId_);
   if (XR_FAILED(r)) {
     if (r == XR_ERROR_FORM_FACTOR_UNAVAILABLE) {
-      LXR_WARN("No headset connected to %s - Play continues without VR. Connect the Quest in WiVRn and press Play again.",
-               runtimeName_.empty() ? "the OpenXR runtime" : runtimeName_.c_str());
+      LXR_WARN("No headset connected to %s - Play continues without VR. %s",
+               runtimeName_.empty() ? "the OpenXR runtime" : runtimeName_.c_str(), runtimeConnectHint(runtime_.kind));
       unavailable_ = true;
     } else {
       LXR_ERROR("xrGetSystem: %s (headset not connected?)", xrResultName(r));

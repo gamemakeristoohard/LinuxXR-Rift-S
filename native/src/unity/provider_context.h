@@ -21,7 +21,7 @@ namespace lxr::unity {
 
 // Settings set by the C# side, or read from Library/LinuxXR/settings.txt.
 struct PluginSettings {
-  std::string runtime = "auto";  // auto | wivrn | monado | active | /path.json
+  std::string runtime = "auto";  // auto | steamvr | wivrn | monado | active | /path.json
   TrackingOrigin origin = TrackingOrigin::Floor;
   bool singlePass = true;        // single-pass instanced (texture array)
   int mirrorMode = 0;            // 0 left, 1 right, 2 both, 3 off (as in C# LinuxXRMirrorMode)
@@ -154,6 +154,10 @@ bool acquireSession(int who);
 void releaseSession(int who);
 // Registered by the display: releases swapchains/Vulkan resources before the session is destroyed.
 void setSwapchainCleanup(void (*fn)());
+
+// Is Unity's Vulkan device ready for SteamVR (timeline semaphores, via the Vulkan layer)?
+// 1 = yes, 0 = no, -1 = unknown (Unity does not run with Vulkan / no device yet).
+int steamVRDeviceState();
 
 // Unity's Vulkan interface (nullptr if not Vulkan)
 IUnityGraphicsVulkan* unityVulkan();

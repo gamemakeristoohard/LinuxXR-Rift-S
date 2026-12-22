@@ -2,6 +2,7 @@
 // Copyright (C) 2026 Tyroonis
 #include "core/runtime_select.h"
 
+#include <dirent.h>
 #include <glob.h>
 #include <stdlib.h>
 #include <poll.h>
@@ -16,8 +17,10 @@
 #include <cerrno>
 #include <chrono>
 #include <cstring>
+#include <fstream>
 #include <map>
 #include <mutex>
+#include <sstream>
 
 #include "core/log.h"
 
@@ -113,14 +116,40 @@ RuntimeEnvironment RuntimeEnvironment::fromProcess() {
   e.xdgDataHome = envOr("XDG_DATA_HOME");
   e.xrRuntimeJsonEnv = envOr("XR_RUNTIME_JSON");
   e.linuxxrRuntime = envOr("LINUXXR_RUNTIME");
+  const std::string config = e.xdgConfigHome.empty() ? e.home + "/.config" : e.xdgConfigHome;
+  std::ifstream f(config + "/openvr/openvrpaths.vrpath");
+  if (f) {
+    std::stringstream ss;
+    ss << f.rdbuf();
+    e.steamVRFolders = parseOpenVRPaths(ss.str());
+  }
   return e;
+}
+
+std::vector<std::string> parseOpenVRPaths(const std::string& json) {
+  std::vector<std::string> out;
+  size_t p = json.find("\"runtime\"");
+  if (p == std::string::npos) return out;
+  p = json.find('[', p);
+  if (p == std::string::npos) return out;
+  for (++p; p < json.size() && json[p] != ']'; ++p) {
+    if (json[p] != '"') continue;
+    std::string s;
+    for (++p; p < json.size() && json[p] != '"'; ++p) {
+      if (json[p] == '\\' && p + 1 < json.size()) ++p;  // only \" \\ and \/ occur in paths
+      s += json[p];
+    }
+    while (s.size() > 1 && s.back() == '/') s.pop_back();
+    if (!s.empty()) out.push_back(s);
+  }
+  return out;
 }
 
 RuntimeKind guessRuntimeKind(const std::string& manifestPath) {
   std::string p = lower(manifestPath);
   if (p.find("wivrn") != std::string::npos) return RuntimeKind::WiVRn;
   if (p.find("monado") != std::string::npos) return RuntimeKind::Monado;
-  if (p.find("steamvr") != std::string::npos) return RuntimeKind::SteamVR;
+  if (p.find("steamvr") != std::string::npos || p.find("steamxr") != std::string::npos) return RuntimeKind::SteamVR;
   if (p.empty()) return RuntimeKind::Unknown;
   return RuntimeKind::Other;
 }
@@ -170,6 +199,14 @@ std::vector<RuntimeCandidate> listRuntimeCandidates(const RuntimeEnvironment& en
     add("/var/lib/flatpak/app/io.github.wivrn.wivrn/current/active/files/share/openxr/1/openxr_wivrn.json",
         "wivrn-flatpak");
   };
+  auto addSteamVR = [&] {
+    for (auto& folder : env.steamVRFolders) add(folder + "/steamxr_linux64.json", "steamvr");
+    const char* const manifest = "/steamapps/common/SteamVR/steamxr_linux64.json";
+    add(dataHome + "/Steam" + manifest, "steamvr");
+    add(env.home + "/.local/share/Steam" + manifest, "steamvr");
+    add(env.home + "/.steam/steam" + manifest, "steamvr");
+    add(env.home + "/.steam/debian-installation" + manifest, "steamvr");
+  };
   auto addMonado = [&] {
     add("/usr/share/openxr/1/openxr_monado.json", "monado");
     add("/usr/local/share/openxr/1/openxr_monado.json", "monado");
@@ -192,7 +229,9 @@ std::vector<RuntimeCandidate> listRuntimeCandidates(const RuntimeEnvironment& en
     if (out.empty()) LXR_WARN("Runtime manifest '%s' does not exist", preference.c_str());
   }
 
-  if (pref == "wivrn") {
+  if (pref == "steamvr") {
+    addSteamVR();
+  } else if (pref == "wivrn") {
     addWiVRn();
   } else if (pref == "monado") {
     addMonado();
@@ -203,7 +242,9 @@ std::vector<RuntimeCandidate> listRuntimeCandidates(const RuntimeEnvironment& en
   // Respect an already set XR_RUNTIME_JSON (e.g. from the launch script).
   if (!env.xrRuntimeJsonEnv.empty()) add(env.xrRuntimeJsonEnv, "env");
 
-  // Fallback order for "auto" (and as the remainder for other preferences):
+  // Fallback order for "auto" (and as the remainder for other preferences). This fork is made for headsets
+  // that run through SteamVR, so SteamVR comes first.
+  addSteamVR();
   addWiVRn();
   addActive();
   addMonado();
@@ -235,7 +276,49 @@ bool isRuntimeReachable(const RuntimeCandidate& runtime, const RuntimeEnvironmen
   }
 }
 
+static bool vrserverInProc() {
+  DIR* d = ::opendir("/proc");
+  if (!d) return true;  // cannot check
+  bool found = false;
+  while (dirent* e = ::readdir(d)) {
+    if (e->d_name[0] < '0' || e->d_name[0] > '9') continue;
+    std::ifstream f(std::string("/proc/") + e->d_name + "/comm");
+    std::string comm;
+    if (f && std::getline(f, comm) && comm == "vrserver") {
+      found = true;
+      break;
+    }
+  }
+  ::closedir(d);
+  return found;
+}
+
+bool isSteamVRRunning() {
+  if (envOr("LINUXXR_ASSUME_STEAMVR_RUNNING") == "1" || insideFlatpak()) return true;
+  static std::mutex m;
+  static std::chrono::steady_clock::time_point when;
+  static bool checked = false, ok = false;
+  std::lock_guard<std::mutex> l(m);
+  auto now = std::chrono::steady_clock::now();
+  if (!checked || now - when > std::chrono::seconds(2)) {
+    ok = vrserverInProc();
+    when = now;
+    checked = true;
+  }
+  return ok;
+}
+
+const char* runtimeConnectHint(RuntimeKind kind) {
+  switch (kind) {
+    case RuntimeKind::SteamVR: return "Start SteamVR, wait until it shows the headset as ready, and press Play again.";
+    case RuntimeKind::WiVRn: return "Connect the Quest in WiVRn and press Play again.";
+    case RuntimeKind::Monado: return "Start monado-service and press Play again.";
+    default: return "Connect the headset and press Play again.";
+  }
+}
+
 bool isRuntimeReachable(const RuntimeCandidate& runtime) {
+  if (runtime.kind == RuntimeKind::SteamVR) return isSteamVRRunning();
   return isRuntimeReachable(runtime, RuntimeEnvironment::fromProcess(), socketAccepts);
 }
 
@@ -246,12 +329,14 @@ std::string runtimeReachabilityHint(const RuntimeCandidate& runtime) {
       ? " Note: this process is running inside a Flatpak sandbox (Unity Hub as Flatpak) - "
         "run ./scripts/setup-unity-flatpak.sh once and restart the Hub."
       : "";
-  if (runtime.manifestPath.empty()) return "No OpenXR runtime found (install WiVRn)." + sandbox;
+  if (runtime.manifestPath.empty()) return "No OpenXR runtime found (install SteamVR or WiVRn)." + sandbox;
   bool ok = isRuntimeReachable(runtime);
   switch (runtime.kind) {
     case RuntimeKind::WiVRn:
       return ok ? "WiVRn: headset connected."
                 : "WiVRn: no headset connected (open the WiVRn app on the Quest)." + sandbox;
+    case RuntimeKind::SteamVR:
+      return ok ? "SteamVR: running." : "SteamVR: not running (start it from Steam).";
     case RuntimeKind::Monado:
       return ok ? "Monado: service running." : "Monado: monado-service is not running.";
     default:

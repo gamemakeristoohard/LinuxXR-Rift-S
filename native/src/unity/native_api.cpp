@@ -111,6 +111,10 @@ UNITY_INTERFACE_EXPORT int LinuxXR_GetDiagnostics(char* buffer, int capacity) {
   s += "Runtime: " + (rt.manifestPath.empty() ? std::string("(none found)") : rt.manifestPath) + " [" +
        runtimeKindName(rt.kind) + "]\n";
   s += "Status: " + runtimeReachabilityHint(rt) + "\n";
+  if (rt.kind == RuntimeKind::SteamVR) {
+    int state = steamVRDeviceState();
+    s += std::string("Started for SteamVR: ") + (state == 1 ? "yes" : state == 0 ? "NO" : "unknown") + "\n";
+  }
   if (c.vkChecked) {
     std::lock_guard<std::mutex> vl(c.statusMutex);
     s += "Vulkan device: " +
@@ -214,6 +218,14 @@ UNITY_INTERFACE_EXPORT int LinuxXR_ListRuntimes(char* buffer, int capacity) {
   }
   return copyOut(s, buffer, capacity);
 }
+
+// Kind of the runtime the next Play uses: "SteamVR", "WiVRn", "Monado", "other", "unknown" (= none found).
+UNITY_INTERFACE_EXPORT const char* LinuxXR_GetSelectedRuntimeKind() {
+  return runtimeKindName(selectRuntime(runtimeSetting()).kind);
+}
+
+// 1 = Unity's Vulkan device is ready for SteamVR, 0 = Unity must be restarted with the Vulkan layer, -1 = unknown.
+UNITY_INTERFACE_EXPORT int LinuxXR_GetSteamVRDeviceState() { return steamVRDeviceState(); }
 
 // Set settings at runtime (take effect from the next session, i.e. the next Play).
 UNITY_INTERFACE_EXPORT void LinuxXR_SetSettings(const char* runtime, int originFloor, int singlePass, int mirrorMode,

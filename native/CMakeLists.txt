@@ -2,6 +2,8 @@
 # Copyright (C) 2026 Tyroonis
 cmake_minimum_required(VERSION 3.20)
 project(LinuxXR VERSION 0.3.4 LANGUAGES C CXX)
+# Version of this fork (Rift S / SteamVR) on top of LinuxXR ${PROJECT_VERSION}; same string as in package.json.
+set(LINUXXR_FULL_VERSION "${PROJECT_VERSION}-rifts.1")
 
 # ---------------------------------------------------------------------------
 # LinuxXR - native Unity XR provider (OpenXR + Vulkan) for the Linux Editor
@@ -57,7 +59,7 @@ add_library(linuxxr_core STATIC
 )
 target_include_directories(linuxxr_core PUBLIC src ${OPENXR_INCLUDE_DIR} ${VULKAN_INCLUDE_DIR})
 target_compile_definitions(linuxxr_core PUBLIC XR_NO_PROTOTYPES VK_NO_PROTOTYPES XR_USE_GRAPHICS_API_VULKAN
-                                               XR_USE_TIMESPEC LINUXXR_VERSION="${PROJECT_VERSION}")
+                                               XR_USE_TIMESPEC LINUXXR_VERSION="${LINUXXR_FULL_VERSION}")
 target_compile_options(linuxxr_core PRIVATE ${LINUXXR_WARNINGS})
 target_link_libraries(linuxxr_core PUBLIC ${CMAKE_DL_LIBS} pthread)
 
@@ -93,6 +95,27 @@ if(EXISTS "${LINUXXR_UNITY_HEADERS}/IUnityXRDisplay.h")
 else()
   message(WARNING "Unity XR headers missing (${LINUXXR_UNITY_HEADERS}) - libLinuxXR.so will NOT be built. "
                   "Run scripts/fetch-unity-headers.sh.")
+endif()
+
+# --- Vulkan layer for SteamVR ------------------------------------------------
+# Loaded by the Vulkan loader into an Editor started with LINUXXR_STEAMVR=1; see src/layer/steamvr_layer.cpp.
+add_library(linuxxr_steamvr_layer SHARED src/layer/steamvr_layer.cpp)
+target_include_directories(linuxxr_steamvr_layer PRIVATE src ${VULKAN_INCLUDE_DIR})
+target_compile_definitions(linuxxr_steamvr_layer PRIVATE VK_NO_PROTOTYPES)
+target_compile_options(linuxxr_steamvr_layer PRIVATE ${LINUXXR_WARNINGS})
+set_target_properties(linuxxr_steamvr_layer PROPERTIES
+  OUTPUT_NAME VkLayer_linuxxr_steamvr
+  CXX_VISIBILITY_PRESET hidden
+  VISIBILITY_INLINES_HIDDEN ON
+  LINK_FLAGS "-Wl,--no-undefined -Wl,-z,defs")
+if(LINUXXR_STATIC_RUNTIME)
+  target_link_options(linuxxr_steamvr_layer PRIVATE -static-libstdc++ -static-libgcc -Wl,--exclude-libs,ALL)
+endif()
+if(LINUXXR_UNITY_PLUGIN_DIR)
+  add_custom_command(TARGET linuxxr_steamvr_layer POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E make_directory "${LINUXXR_UNITY_PLUGIN_DIR}"
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different $<TARGET_FILE:linuxxr_steamvr_layer> "${LINUXXR_UNITY_PLUGIN_DIR}/"
+    COMMENT "Copying the SteamVR Vulkan layer into the Unity package")
 endif()
 
 # --- Probe ------------------------------------------------------------------

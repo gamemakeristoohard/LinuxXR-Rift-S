@@ -1,11 +1,31 @@
-# LinuxXR
+# LinuxXR-Rift-S
 
-**English** | [Deutsch](README.de.md)
+**English** | [Deutsch](README.de.md) (original LinuxXR)
 
-> **This fork** (0.3.4) fixes head-rotation judder in the headset: poses are predicted for the frame's own display time
-> and the layer pose sent to the runtime is exactly the pose Unity rendered with (see [CHANGELOG](CHANGELOG.md)).
-> Install: *Package Manager -> + -> Add package from git URL...* -> `https://github.com/RLsdk/UnityXR-Linux.git#upm`
-> (replaces the upstream package; restart the Editor once when the setup wizard asks).
+> **This is a modified version of LinuxXR** (GPL-3.0-or-later), changed in December 2026 so that Play Mode also runs through
+> **SteamVR**, made for the **Oculus Rift S** on Linux. Original: [tyroonis/UnityVR-Linux](https://github.com/tyroonis/UnityVR-Linux),
+> based on the version by [RLsdk](https://github.com/RLsdk/UnityXR-Linux) (0.3.4). WiVRn and the Quest are still
+> supported; choose *WiVRn* in the LinuxXR settings if SteamVR is installed too.
+>
+> **Status: not yet tested with real SteamVR or a real Rift S.** Tested so far: against the Monado runtime standing in for SteamVR,
+> with a simulated Unity host.
+>
+> **Setup and first test: [docs/STEAMVR.md](docs/STEAMVR.md).** The rest of this page is LinuxXR's own documentation for the Quest.
+
+What this version changes:
+
+- **Vulkan layer** (`libVkLayer_linuxxr_steamvr.so`): SteamVR needs timeline semaphores on the Vulkan device of the application and
+  crashes it without them. Unity's Editor does not enable them, and a plug-in is loaded too late to do it. The layer adds them. It is only
+  loaded into an Editor started with `LINUXXR_STEAMVR=1`, which the setup window does with one click.
+- **No crash without it:** if Unity was started normally, Play continues without VR and says what to press.
+- **SteamVR is the first choice** when it is installed, including in other Steam library folders. Setting: *SteamVR*, or `LINUXXR_RUNTIME=steamvr`.
+- **SteamVR gets up to 15 seconds** to answer (it needs about 2), without blocking the Editor for longer, and is never started by accident.
+- Setup and status windows know SteamVR and no longer ask for WiVRn when SteamVR is used.
+
+The need for the Vulkan layer was first documented by
+[Stridemann/Unity-XR-on-Linux-for-Meta-Quest](https://github.com/Stridemann/Unity-XR-on-Linux-for-Meta-Quest) (MIT). The layer here is a separate implementation.
+
+---
 
 **Press Play in the Unity 6 Linux Editor and the scene runs on your Meta Quest.** LinuxXR is a native Unity XR provider
 (`libLinuxXR.so` + the UPM package `com.tyroonis.xr.linuxopenxr`) that streams the Editor's Play Mode to a Quest through

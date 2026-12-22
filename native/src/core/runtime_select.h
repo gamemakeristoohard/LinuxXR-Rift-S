@@ -24,7 +24,8 @@ struct RuntimeEnvironment {
   std::string xdgRuntimeDir;    // $XDG_RUNTIME_DIR
   std::string xdgDataHome;      // $XDG_DATA_HOME (empty -> $HOME/.local/share)
   std::string xrRuntimeJsonEnv; // XR_RUNTIME_JSON if already set
-  std::string linuxxrRuntime;   // LINUXXR_RUNTIME (path or "wivrn"/"monado"/"active"/"auto")
+  std::string linuxxrRuntime;   // LINUXXR_RUNTIME (path or "steamvr"/"wivrn"/"monado"/"active"/"auto")
+  std::vector<std::string> steamVRFolders;  // SteamVR installs Steam has registered in openvrpaths.vrpath
 
   static RuntimeEnvironment fromProcess();
 };
@@ -33,7 +34,8 @@ using FileExistsFn = std::function<bool(const std::string&)>;
 using GlobFn = std::function<std::vector<std::string>(const std::string& pattern)>;
 
 // All candidates in priority order (existing files only).
-// preference: "auto" | "wivrn" | "monado" | "active" | path to a JSON file.
+// preference: "auto" | "steamvr" | "wivrn" | "monado" | "active" | path to a JSON file.
+// "auto" prefers SteamVR if it is installed.
 std::vector<RuntimeCandidate> listRuntimeCandidates(const RuntimeEnvironment& env, const std::string& preference,
                                                     const FileExistsFn& exists, const GlobFn& glob);
 
@@ -51,9 +53,20 @@ const char* runtimeKindName(RuntimeKind kind);
 
 // Heuristically checks whether the runtime can currently serve apps
 // (WiVRn: $XDG_RUNTIME_DIR/wivrn/comp_ipc accepts connections = headset connected;
-//  Monado: $XDG_RUNTIME_DIR/monado_comp_ipc). Unknown runtimes -> true.
+//  Monado: $XDG_RUNTIME_DIR/monado_comp_ipc; SteamVR (second overload only): vrserver is running).
+// Unknown runtimes -> true.
 bool isRuntimeReachable(const RuntimeCandidate& runtime, const RuntimeEnvironment& env, const FileExistsFn& exists);
 bool isRuntimeReachable(const RuntimeCandidate& runtime);
+
+// SteamVR has no socket to ask, so its server process is looked up in /proc (cached for 2 s).
+// true if that cannot be checked (Flatpak sandbox) or LINUXXR_ASSUME_STEAMVR_RUNNING=1.
+bool isSteamVRRunning();
+
+// "runtime" folders listed in SteamVR's openvrpaths.vrpath (JSON).
+std::vector<std::string> parseOpenVRPaths(const std::string& json);
+
+// What the user has to do so that a headset answers, e.g. "Start SteamVR ... and press Play again."
+const char* runtimeConnectHint(RuntimeKind kind);
 
 // For status displays: short description of why it is (not) reachable.
 std::string runtimeReachabilityHint(const RuntimeCandidate& runtime);

@@ -6,6 +6,27 @@ follows [Semantic Versioning](https://semver.org/) (pre-1.0: minor versions may 
 
 ## [Unreleased]
 
+## [0.3.4-rifts.1] - 2026-12-22
+
+Modified version "LinuxXR-Rift-S". Not yet tested with real SteamVR or a real headset.
+
+### Added
+- SteamVR as a runtime: found through Steam's `openvrpaths.vrpath` and the usual Steam folders, preferred by "Automatic", and selectable
+  (setting *SteamVR*, `LINUXXR_RUNTIME=steamvr`). SteamVR counts as reachable while its `vrserver` process runs.
+- Vulkan layer `VK_LAYER_LINUXXR_steamvr`: enables timeline semaphores and the external memory/semaphore extensions on Unity's device,
+  only in processes started with `LINUXXR_STEAMVR=1`. Installed to `~/.local/share` by the setup window.
+- Setup window: **Restart Unity for SteamVR** (installs the layer, restarts the Editor with it and with Vulkan). WiVRn steps are hidden
+  when SteamVR is used.
+- Tests: the layer, the SteamVR path against Monado under SteamVR's name, refusal without the layer, a runtime that answers slowly.
+
+### Changed
+- Play is refused, with a message, if Unity's Vulkan device lacks what SteamVR needs. SteamVR would crash the Editor.
+- For SteamVR, `xrCreateInstance` runs once on a worker thread with a 15 s limit instead of the 3 s throw-away probe.
+- Messages name SteamVR where it applies.
+
+### Fixed
+- Monado integration test: its copy of the statistics struct missed the fields added in 0.3.4.
+
 ## [0.3.4] - 2026-12-02
 
 ### Fixed

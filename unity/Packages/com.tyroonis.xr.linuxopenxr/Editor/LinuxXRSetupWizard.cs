@@ -91,7 +91,8 @@ namespace Tyroonis.XR.LinuxXR.Editor
                    && LinuxXRLoader.HasDescriptors()
                    && IsLoaderActive(BuildTargetGroup.Standalone)
                    && InitOnStart(BuildTargetGroup.Standalone)
-                   && (!LinuxXRHost.InFlatpak || LinuxXRHost.WiVRnFolderVisible || HasWiVRnRuntime());
+                   && (!LinuxXRNative.UsesSteamVR || LinuxXRNative.StartedForSteamVR)
+                   && (LinuxXRNative.UsesSteamVR || !LinuxXRHost.InFlatpak || LinuxXRHost.WiVRnFolderVisible || HasWiVRnRuntime());
         }
 
         // ---- lifecycle --------------------------------------------------------------------------
@@ -134,6 +135,15 @@ namespace Tyroonis.XR.LinuxXR.Editor
                 return;
             }
 
+            bool steamVR = LinuxXRHost.UsesSteamVR;
+            Action restart = LinuxXRHost.RestartEditor;
+            string restartLabel = "Restart Editor";
+            if (steamVR)
+            {
+                restart = LinuxXRHost.RestartForSteamVR;
+                restartLabel = "Restart Unity for SteamVR";
+            }
+
             // 1. Native plugin + subsystems
             string version = LinuxXRNative.GetVersion();
             bool descriptors = LinuxXRLoader.HasDescriptors();
@@ -156,8 +166,8 @@ namespace Tyroonis.XR.LinuxXR.Editor
                 var s = Add(State.Fail, "Subsystems",
                     "Installed in " + LinuxXRSubsystemRegistration.Folder +
                     ". Unity loads XR plug-ins only while the Editor starts - restart the Editor once.");
-                s.fixLabel = "Restart Editor";
-                s.fix = LinuxXRHost.RestartEditor;
+                s.fixLabel = restartLabel;
+                s.fix = restart;
             }
             else
             {
@@ -175,14 +185,14 @@ namespace Tyroonis.XR.LinuxXR.Editor
             else if (vulkanFirst)
             {
                 var s = Add(State.Fail, "Graphics API", $"Vulkan is selected, but the Editor still runs with {gfx}. Restart the Editor.");
-                s.fixLabel = "Restart Editor";
-                s.fix = LinuxXRHost.RestartEditor;
+                s.fixLabel = restartLabel;
+                s.fix = restart;
             }
             else
             {
                 var s = Add(State.Fail, "Graphics API", $"The Editor runs with {gfx}. LinuxXR needs Vulkan (Player Settings → Linux → Graphics APIs).");
-                s.fixLabel = "Use Vulkan + restart";
-                s.fix = UseVulkan;
+                s.fixLabel = steamVR ? restartLabel : "Use Vulkan + restart";
+                s.fix = steamVR ? restart : UseVulkan;  // the SteamVR restart uses -force-vulkan
             }
 
             // 3. XR Plug-in Management
@@ -211,8 +221,11 @@ namespace Tyroonis.XR.LinuxXR.Editor
                 s.fix = () => SetInitOnStart(BuildTargetGroup.Standalone, true);
             }
 
-            // 4. Flatpak sandbox (Unity Hub as Flatpak)
-            if (LinuxXRHost.InFlatpak)
+            // 4a. SteamVR
+            if (steamVR) AddSteamVRSteps();
+
+            // 4b. Flatpak sandbox (Unity Hub as Flatpak)
+            if (!steamVR && LinuxXRHost.InFlatpak)
             {
                 string app = LinuxXRHost.FlatpakAppId ?? "com.unity.UnityHub";
                 bool ok = LinuxXRHost.WiVRnFolderVisible && HasWiVRnRuntime();
@@ -241,7 +254,11 @@ namespace Tyroonis.XR.LinuxXR.Editor
             }
 
             // 5. WiVRn
-            if (m_WiVRnInstalled == true || HasWiVRnRuntime())
+            if (steamVR)
+            {
+                // not needed
+            }
+            else if (m_WiVRnInstalled == true || HasWiVRnRuntime())
             {
                 if (LinuxXRHost.WiVRnSocketPresent)
                 {
@@ -279,7 +296,7 @@ namespace Tyroonis.XR.LinuxXR.Editor
                 s.required = false;
             }
             var settings = LinuxXRSettings.GetSettings();
-            if (settings != null && settings.renderScale > 0.85f)
+            if (!steamVR && settings != null && settings.renderScale > 0.85f)
             {
                 var s = Add(State.Info, "Render scale",
                     $"Render scale is {settings.renderScale:0.00}. WiVRn asks for ~2500×2600 pixels per eye on a Quest 3; " +
@@ -294,6 +311,34 @@ namespace Tyroonis.XR.LinuxXR.Editor
                 };
                 s.required = false;
             }
+        }
+
+        void AddSteamVRSteps()
+        {
+            if (LinuxXRHost.InFlatpak)
+            {
+                Add(State.Fail, "SteamVR",
+                    "This Unity runs inside a Flatpak and cannot reach SteamVR. Install Unity Hub from Unity's own " +
+                    "Linux package instead.");
+                return;
+            }
+            if (LinuxXRNative.StartedForSteamVR)
+            {
+                Add(State.Ok, "Started for SteamVR", "This Editor has the Vulkan features SteamVR needs");
+            }
+            else
+            {
+                var s = Add(State.Fail, "Started for SteamVR",
+                    "SteamVR needs Vulkan features Unity does not turn on by itself. LinuxXR adds them with a small Vulkan layer " +
+                    "in ~/.local/share, used only when Unity is started this way. Without it VR stays off.");
+                s.fixLabel = "Restart Unity for SteamVR";
+                s.fix = LinuxXRHost.RestartForSteamVR;
+            }
+            if (!LinuxXRNative.IsAvailable) return;
+            LinuxXRNative.GetStatus(out var status);
+            Add(status.runtimeReachable != 0 ? State.Ok : State.Warn, "SteamVR",
+                status.runtimeReachable != 0 ? "Running - press Play"
+                                             : "Start SteamVR from Steam and wait until the headset is ready, then press Play.").required = false;
         }
 
         Step Add(State s, string title, string detail)
@@ -536,8 +581,8 @@ namespace Tyroonis.XR.LinuxXR.Editor
 
             EditorGUILayout.LabelField("LinuxXR Setup", m_Title);
             EditorGUILayout.LabelField(
-                "Press Play in the Linux Editor and play on a Meta Quest through WiVRn. Fix the red items, " +
-                "then connect the headset and press Play.", m_Wrap);
+                "Press Play in the Linux Editor and see the scene in a headset, through SteamVR or WiVRn. Fix the red items, " +
+                "then start SteamVR (or connect the headset) and press Play.", m_Wrap);
             EditorGUILayout.Space(6);
 
             int fails = m_Steps.Count(s => s.required && s.state == State.Fail);

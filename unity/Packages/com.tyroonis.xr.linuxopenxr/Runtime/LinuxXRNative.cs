@@ -130,6 +130,34 @@ namespace Tyroonis.XR.LinuxXR
             catch (EntryPointNotFoundException) { return null; }
         }
 
+        [DllImport(Lib, EntryPoint = "LinuxXR_GetSelectedRuntimeKind")]
+        static extern IntPtr GetSelectedRuntimeKindNative();
+
+        [DllImport(Lib, EntryPoint = "LinuxXR_GetSteamVRDeviceState")]
+        static extern int GetSteamVRDeviceStateNative();
+
+        /// <summary>true if the next Play uses SteamVR.</summary>
+        public static bool UsesSteamVR
+        {
+            get
+            {
+                try { return Marshal.PtrToStringUTF8(GetSelectedRuntimeKindNative()) == "SteamVR"; }
+                catch (DllNotFoundException) { return false; }
+                catch (EntryPointNotFoundException) { return false; }
+            }
+        }
+
+        /// <summary>true if this Editor was started with the Vulkan layer SteamVR needs.</summary>
+        public static bool StartedForSteamVR
+        {
+            get
+            {
+                try { return GetSteamVRDeviceStateNative() == 1; }
+                catch (DllNotFoundException) { return false; }
+                catch (EntryPointNotFoundException) { return false; }
+            }
+        }
+
         public static string GetDiagnostics() => ReadString(GetDiagnosticsNative);
         public static string ListRuntimes() => ReadString(ListRuntimesNative);
 

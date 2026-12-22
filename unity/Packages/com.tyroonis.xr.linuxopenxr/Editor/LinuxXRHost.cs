@@ -209,6 +209,127 @@ namespace Tyroonis.XR.LinuxXR.Editor
             Debug.LogError("[LinuxXR] Could not start WiVRn - start it from your application menu.");
         }
 
+        // ---- SteamVR ---------------------------------------------------------------------------
+        // SteamVR needs Vulkan features that Unity does not turn on for its own device. The Vulkan layer
+        // libVkLayer_linuxxr_steamvr.so turns them on. It is installed for the user only and is loaded only into programs
+        // started with LINUXXR_STEAMVR=1.
+
+        const string LayerLibrary = "libVkLayer_linuxxr_steamvr.so";
+
+        static string DataHome
+        {
+            get
+            {
+                string d = Environment.GetEnvironmentVariable("XDG_DATA_HOME");
+                return string.IsNullOrEmpty(d) ? Path.Combine(Home, ".local/share") : d;
+            }
+        }
+
+        /// <summary>
+        /// true if Play uses SteamVR. Before the native plug-in is loaded (first import, Editor not restarted yet) the
+        /// setting decides, so that one restart is enough.
+        /// </summary>
+        public static bool UsesSteamVR
+        {
+            get
+            {
+                if (LinuxXRNative.IsAvailable) return LinuxXRNative.UsesSteamVR;
+                var s = LinuxXRSettings.GetSettings();
+                return s == null || s.runtime == LinuxXRRuntime.Auto || s.runtime == LinuxXRRuntime.SteamVR;
+            }
+        }
+
+        static string LayerLibraryPath => Path.Combine(DataHome, "linuxxr", LayerLibrary);
+        static string LayerManifestPath => Path.Combine(DataHome, "vulkan/implicit_layer.d/linuxxr_steamvr.json");
+
+        static string LayerManifest =>
+            "{\n" +
+            "  \"file_format_version\": \"1.2.0\",\n" +
+            "  \"layer\": {\n" +
+            "    \"name\": \"VK_LAYER_LINUXXR_steamvr\",\n" +
+            "    \"type\": \"GLOBAL\",\n" +
+            "    \"library_path\": \"" + LayerLibraryPath.Replace("\\", "\\\\").Replace("\"", "\\\"") + "\",\n" +
+            "    \"api_version\": \"1.3.0\",\n" +
+            "    \"implementation_version\": \"1\",\n" +
+            "    \"description\": \"LinuxXR: Vulkan features SteamVR needs in the Unity Editor\",\n" +
+            "    \"enable_environment\": { \"LINUXXR_STEAMVR\": \"1\" },\n" +
+            "    \"disable_environment\": { \"LINUXXR_STEAMVR_DISABLE\": \"1\" }\n" +
+            "  }\n" +
+            "}\n";
+
+        /// <summary>Copies the Vulkan layer from the package to ~/.local/share. Returns an error text or null.</summary>
+        public static string InstallSteamVRLayer()
+        {
+            try
+            {
+                string src = LinuxXRSubsystemRegistration.SourceFolder();
+                string from = src == null ? null : Path.Combine(src, LayerLibrary);
+                if (from == null || !File.Exists(from))
+                    return LayerLibrary + " is missing in the package - install LinuxXR-Rift-S from the .tgz file.";
+                Directory.CreateDirectory(Path.GetDirectoryName(LayerLibraryPath));
+                Directory.CreateDirectory(Path.GetDirectoryName(LayerManifestPath));
+                // Copy + rename: a running Editor may have the old file loaded.
+                string tmp = LayerLibraryPath + ".tmp";
+                File.Copy(from, tmp, true);
+                if (File.Exists(LayerLibraryPath)) File.Delete(LayerLibraryPath);
+                File.Move(tmp, LayerLibraryPath);
+                File.WriteAllText(LayerManifestPath, LayerManifest);
+                return null;
+            }
+            catch (Exception e)
+            {
+                return e.Message;
+            }
+        }
+
+        /// <summary>
+        /// Installs the Vulkan layer, closes this Editor and starts it again with LINUXXR_STEAMVR=1 and Vulkan.
+        /// </summary>
+        public static void RestartForSteamVR()
+        {
+            if (EditorApplication.isPlayingOrWillChangePlaymode)
+            {
+                Debug.LogWarning("[LinuxXR] Exit Play Mode first.");
+                return;
+            }
+            string error = InstallSteamVRLayer();
+            if (error != null)
+            {
+                Debug.LogError("[LinuxXR] Could not prepare Unity for SteamVR: " + error);
+                return;
+            }
+            string pid = Process.GetCurrentProcess().Id.ToString();
+            var exe = RunOnHost("readlink", new[] { "/proc/" + pid + "/exe" });
+            if (!exe.Ok || !File.Exists(exe.output))
+            {
+                Debug.LogError("[LinuxXR] Could not find the Unity program to restart: " + exe.output);
+                return;
+            }
+            if (!UnityEditor.SceneManagement.EditorSceneManager.SaveCurrentModifiedScenesIfUserWantsTo()) return;
+            AssetDatabase.SaveAssets();
+            // A small helper waits until this Editor is gone (the project is locked until then) and starts the same
+            // Editor binary again. $1 = our process id, $2 = Editor, $3 = project folder.
+            const string script =
+                "while kill -0 \"$1\" 2>/dev/null; do sleep 0.5; done; " +
+                "LINUXXR_STEAMVR=1 exec \"$2\" -projectPath \"$3\" -force-vulkan >/dev/null 2>&1";
+            try
+            {
+                var args = new[] { "sh", "-c", script, "sh", pid, exe.output, Directory.GetCurrentDirectory() };
+                Process.Start(new ProcessStartInfo("setsid")
+                {
+                    UseShellExecute = false,
+                    CreateNoWindow = true,
+                    Arguments = string.Join(" ", args.Select(Quote)),
+                });
+            }
+            catch (Exception e)
+            {
+                Debug.LogError("[LinuxXR] Could not restart Unity: " + e.Message);
+                return;
+            }
+            EditorApplication.Exit(0);
+        }
+
         /// <summary>Restarts the Editor with the current project.</summary>
         public static void RestartEditor()
         {

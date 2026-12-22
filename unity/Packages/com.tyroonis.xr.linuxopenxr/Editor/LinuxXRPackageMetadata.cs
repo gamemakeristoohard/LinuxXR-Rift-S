@@ -61,7 +61,7 @@ namespace Tyroonis.XR.LinuxXR.Editor
                 }
                 s_Metadata = new PackageMetadata
                 {
-                    packageName = "LinuxXR (Linux Editor → WiVRn)",
+                    packageName = "LinuxXR (Linux Editor → SteamVR or WiVRn)",
                     packageId = InstalledAsPackage ? PackageName : XRManagementPackage,
                     settingsType = typeof(LinuxXRSettings).FullName,
                     loaderMetadata = loaders

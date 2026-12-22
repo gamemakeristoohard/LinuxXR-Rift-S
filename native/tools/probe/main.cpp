@@ -51,7 +51,7 @@ void usage() {
       "  preinit    Simulate Unity's PreInit (Vulkan extensions + GPU choice)\n"
       "  run        Start a session, show solid colors on the headset, print poses/buttons\n\n"
       "Options:\n"
-      "  --runtime X      auto | wivrn | monado | active | /path/manifest.json  (default: auto)\n"
+      "  --runtime X      auto | steamvr | wivrn | monado | active | /path/manifest.json  (default: auto)\n"
       "  --seconds N      Duration for 'run' (default 30, 0 = until Ctrl+C)\n"
       "  --origin O       floor | device  (default floor)\n"
       "  --no-haptics     No vibration on A/X\n"

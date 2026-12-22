@@ -531,6 +531,40 @@ static void testRuntimeCandidates() {
   }
 }
 
+static void testSteamVRCandidates() {
+  RuntimeEnvironment env = baseEnv();
+  const std::string tail = "/steamapps/common/SteamVR/steamxr_linux64.json";
+  const std::string home = "/home/tester/.local/share/Steam" + tail;
+  const std::string library = "/mnt/games/SteamLibrary/steamapps/common/SteamVR";
+  const std::string active = "/home/tester/.config/openxr/1/active_runtime.json";
+  FakeFs f;
+  f.files = {home, library + "/steamxr_linux64.json", active, kWivrnPpa, kMonado};
+  f.globs["/usr/share/openxr/1/openxr_wivrn*.json"] = {kWivrnPpa};
+
+  // "auto" prefers SteamVR over everything that is installed
+  auto list = listRuntimeCandidates(env, "auto", f.existsFn(), f.globFn());
+  CHECK_EQ(paths(list), (V{home, kWivrnPpa, active, kMonado}));
+  CHECK(!list.empty() && list[0].kind == RuntimeKind::SteamVR && list[0].source == "steamvr");
+
+  // SteamVR in another Steam library, as registered by Steam, comes first
+  env.steamVRFolders = {library};
+  CHECK_EQ(paths(listRuntimeCandidates(env, "auto", f.existsFn(), f.globFn())).front(), library + "/steamxr_linux64.json");
+  CHECK_EQ(paths(listRuntimeCandidates(env, "steamvr", f.existsFn(), f.globFn())).front(), library + "/steamxr_linux64.json");
+
+  // An explicit choice of another runtime still wins
+  CHECK_EQ(paths(listRuntimeCandidates(env, "wivrn", f.existsFn(), f.globFn())).front(), std::string(kWivrnPpa));
+  CHECK_EQ(paths(listRuntimeCandidates(env, "active", f.existsFn(), f.globFn())).front(), active);
+
+  // openvrpaths.vrpath
+  const std::string json =
+      "{\n\t\"config\" : [ \"/home/tester/.local/share/Steam/config\" ],\n\t\"external_drivers\" : null,\n"
+      "\t\"jsonid\" : \"vrpathreg\",\n\t\"runtime\" : [ \"/mnt/games/Steam Library/SteamVR/\", \"\\/b\\/SteamVR\" ],\n\t\"version\" : 1\n}\n";
+  CHECK_EQ(parseOpenVRPaths(json), (V{"/mnt/games/Steam Library/SteamVR", "/b/SteamVR"}));
+  CHECK(parseOpenVRPaths("").empty());
+  CHECK(parseOpenVRPaths("{ \"runtime\" : null }").empty());
+  CHECK(parseOpenVRPaths("{ \"runtime\" : [ \"/unterminated").size() <= 1);
+}
+
 static void testGuessKind() {
   CHECK(guessRuntimeKind("/usr/share/openxr/1/openxr_wivrn.json") == RuntimeKind::WiVRn);
   CHECK(guessRuntimeKind("/var/lib/flatpak/app/io.github.wivrn.wivrn/current/active/files/share/openxr/1/openxr_wivrn.json") == RuntimeKind::WiVRn);
@@ -1035,6 +1069,7 @@ int main() {
   testWriteExtensionString();
   testCacheFiles();
   testRuntimeCandidates();
+  testSteamVRCandidates();
   testGuessKind();
   testReachable();
   testXrMath();

@@ -21,7 +21,7 @@ if(TARGET LinuxXR)
   # Include the Unity headers as SYSTEM: warnings from third-party headers are not our concern.
   target_include_directories(linuxxr_fake_unity_host SYSTEM PRIVATE ${LINUXXR_UNITY_HEADERS} ${VULKAN_INCLUDE_DIR})
   target_compile_definitions(linuxxr_fake_unity_host PRIVATE VK_NO_PROTOTYPES
-                             LINUXXR_EXPECTED_VERSION="${PROJECT_VERSION}")
+                             LINUXXR_EXPECTED_VERSION="${LINUXXR_FULL_VERSION}")
   target_link_libraries(linuxxr_fake_unity_host PRIVATE ${CMAKE_DL_LIBS})
   add_dependencies(linuxxr_fake_unity_host LinuxXR)
 
@@ -57,8 +57,11 @@ if(TARGET LinuxXR)
   target_compile_options(linuxxr_monado_integration PRIVATE ${LINUXXR_TEST_WARNINGS})
   target_include_directories(linuxxr_monado_integration SYSTEM PRIVATE ${LINUXXR_UNITY_HEADERS} ${VULKAN_INCLUDE_DIR})
   target_compile_definitions(linuxxr_monado_integration PRIVATE VK_NO_PROTOTYPES
-                             LINUXXR_EXPECTED_VERSION="${PROJECT_VERSION}")
+                             LINUXXR_EXPECTED_VERSION="${LINUXXR_FULL_VERSION}")
   target_link_libraries(linuxxr_monado_integration PRIVATE ${CMAKE_DL_LIBS} pthread)
+  if(LINUXXR_STATIC_RUNTIME)
+    target_compile_definitions(linuxxr_monado_integration PRIVATE LINUXXR_TEST_HIDDEN_SYMBOLS)
+  endif()
   add_dependencies(linuxxr_monado_integration LinuxXR)
   add_test(NAME linuxxr_monado_integration
            COMMAND linuxxr_monado_integration $<TARGET_FILE:LinuxXR> 12
@@ -76,6 +79,55 @@ if(TARGET LinuxXR)
     TIMEOUT 180
     SKIP_RETURN_CODE 77
     LABELS "integration")
+
+  # --- SteamVR: Vulkan layer and the plugin's SteamVR path ---------------------------------------------
+  # The layer is found exactly like on a user's PC: manifest in $XDG_DATA_HOME/vulkan/implicit_layer.d.
+  set(LINUXXR_TEST_DATA_DIR "${CMAKE_CURRENT_BINARY_DIR}/xdg-data")
+  file(GENERATE OUTPUT "${LINUXXR_TEST_DATA_DIR}/vulkan/implicit_layer.d/linuxxr_steamvr.json"
+       CONTENT "{
+  \"file_format_version\": \"1.2.0\",
+  \"layer\": {
+    \"name\": \"VK_LAYER_LINUXXR_steamvr\", \"type\": \"GLOBAL\", \"api_version\": \"1.3.0\", \"implementation_version\": \"1\",
+    \"description\": \"test\", \"library_path\": \"$<TARGET_FILE:linuxxr_steamvr_layer>\",
+    \"enable_environment\": { \"LINUXXR_STEAMVR\": \"1\" }, \"disable_environment\": { \"LINUXXR_STEAMVR_DISABLE\": \"1\" }
+  }
+}
+")
+  add_executable(linuxxr_layer_tests test_steamvr_layer.cpp)
+  target_compile_options(linuxxr_layer_tests PRIVATE ${LINUXXR_TEST_WARNINGS} -Wno-missing-field-initializers)
+  target_link_libraries(linuxxr_layer_tests PRIVATE linuxxr_core)
+  add_dependencies(linuxxr_layer_tests linuxxr_steamvr_layer)
+  add_test(NAME linuxxr_layer_on COMMAND linuxxr_layer_tests on)
+  add_test(NAME linuxxr_layer_off COMMAND linuxxr_layer_tests off)
+  set_tests_properties(linuxxr_layer_on PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 60
+    ENVIRONMENT "XDG_DATA_HOME=${LINUXXR_TEST_DATA_DIR};LINUXXR_STEAMVR=1")
+  set_tests_properties(linuxxr_layer_off PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 60
+    ENVIRONMENT "XDG_DATA_HOME=${LINUXXR_TEST_DATA_DIR}")
+
+  add_library(linuxxr_slow_runtime MODULE slow_runtime.cpp)
+  target_include_directories(linuxxr_slow_runtime SYSTEM PRIVATE ${OPENXR_INCLUDE_DIR})
+  add_executable(linuxxr_slow_steamvr test_slow_steamvr.cpp)
+  target_compile_options(linuxxr_slow_steamvr PRIVATE ${LINUXXR_TEST_WARNINGS} -Wno-missing-field-initializers)
+  target_link_libraries(linuxxr_slow_steamvr PRIVATE linuxxr_core)
+  add_dependencies(linuxxr_slow_steamvr linuxxr_slow_runtime)
+  file(GENERATE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/SteamVR/steamxr_linux64.json"
+       CONTENT "{ \"file_format_version\": \"1.0.0\", \"runtime\": { \"library_path\": \"$<TARGET_FILE:linuxxr_slow_runtime>\" } }\n")
+  add_test(NAME linuxxr_slow_steamvr COMMAND linuxxr_slow_steamvr
+           "${CMAKE_CURRENT_BINARY_DIR}/SteamVR/steamxr_linux64.json" "${CMAKE_CURRENT_BINARY_DIR}/slow_runtime.log")
+  set_tests_properties(linuxxr_slow_steamvr PROPERTIES TIMEOUT 30 SKIP_RETURN_CODE 77)
+
+  foreach(mode ok nolayer notrunning)
+    add_test(NAME linuxxr_steamvr_${mode}
+             COMMAND linuxxr_monado_integration $<TARGET_FILE:LinuxXR> 12
+             WORKING_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}")
+    set(env "XDG_DATA_HOME=${LINUXXR_TEST_DATA_DIR};LINUXXR_TEST_STEAMVR=${mode}")
+    if(NOT mode STREQUAL "nolayer")
+      list(APPEND env "LINUXXR_STEAMVR=1")
+    endif()
+    set_tests_properties(linuxxr_steamvr_${mode} PROPERTIES
+      TIMEOUT 180 SKIP_RETURN_CODE 77 LABELS "integration" ENVIRONMENT "${env}"
+      RESOURCE_LOCK vrserver)  # one test's stand-in "vrserver" must not be seen by another
+  endforeach()
 else()
   message(STATUS "Tests: target LinuxXR missing - linuxxr_fake_unity_host will not be built")
 endif()

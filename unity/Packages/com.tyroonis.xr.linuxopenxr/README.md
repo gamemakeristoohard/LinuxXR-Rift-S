@@ -1,4 +1,8 @@
-# LinuxXR (OpenXR for Linux Editor)
+# LinuxXR-Rift-S (OpenXR for Linux Editor)
+
+> Modified version of LinuxXR (December 2026): Play Mode also runs through **SteamVR**, for the Oculus Rift S. Not yet tested on a real headset.
+> Open **Window > XR > LinuxXR Setup** and press **Restart Unity for SteamVR**, start SteamVR, then press Play. Stop Play before closing SteamVR.
+> The text below is LinuxXR's own description for the Meta Quest.
 
 A Unity XR provider for the **Linux Editor**. Press **Play** in Unity 6 on Linux and the scene runs on a
 **Meta Quest**, streamed by [WiVRn](https://github.com/WiVRn/WiVRn) (Flatpak `io.github.wivrn.wivrn`) over Wi-Fi or USB - no SteamVR, no Meta Quest Link.

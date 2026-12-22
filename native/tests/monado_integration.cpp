@@ -16,6 +16,12 @@
 // If monado-service (or the Vulkan/OpenXR loader) is not installed, the test ends with "SKIP" and exit code 77
 // (ctest: SKIP_RETURN_CODE). Global timeout via alarm(); Monado is terminated in every case.
 //
+// LINUXXR_TEST_STEAMVR makes Monado look like SteamVR to the plugin (a "SteamVR/steamxr_linux64.json" manifest and a process
+// called "vrserver") and creates the Vulkan device like Unity's Editor does, WITHOUT any of the runtime's extensions:
+//   ok          the Vulkan layer is loaded (LINUXXR_STEAMVR=1, XDG_DATA_HOME) and adds them -> everything has to work
+//   nolayer     the layer is not loaded -> Play must be refused before the runtime is touched
+//   notrunning  layer loaded, but "vrserver" is gone -> Play continues without VR, no error
+//
 // Usage: linuxxr_monado_integration /path/to/libLinuxXR.so [run: 1 full | 2 async AccessQueue | 3 Monado dies]
 
 #include <dlfcn.h>
@@ -26,6 +32,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/prctl.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/types.h>
@@ -267,6 +274,54 @@ struct Monado {
   }
 };
 Monado gMonado;
+
+// A process whose name is "vrserver", which is how the plugin recognizes a running SteamVR.
+struct FakeVrserver {
+  pid_t pid = 0;
+  void start() {
+    pid = fork();
+    if (pid == 0) {
+      prctl(PR_SET_PDEATHSIG, SIGKILL);
+      prctl(PR_SET_NAME, "vrserver");
+      for (;;) pause();
+    }
+    usleep(100 * 1000);
+  }
+  void stop() {
+    if (pid > 0) {
+      kill(pid, SIGKILL);
+      waitpid(pid, nullptr, 0);
+    }
+    pid = 0;
+  }
+} gVrserver;
+
+std::string testSteamVRMode() {
+  const char* m = getenv("LINUXXR_TEST_STEAMVR");
+  return m ? m : "";
+}
+
+// Copies the Monado manifest to <tmp>/SteamVR/steamxr_linux64.json with an absolute library path.
+std::string writeSteamVRManifest(const std::string& tmp, const std::string& monadoManifest) {
+  FILE* f = fopen(monadoManifest.c_str(), "rb");
+  if (!f) return "";
+  char buf[4096];
+  std::string text(buf, fread(buf, 1, sizeof buf, f));
+  fclose(f);
+  const std::string key = "\"library_path\"";
+  size_t p = text.find(key);
+  if (p == std::string::npos) return "";
+  size_t a = text.find('"', p + key.size()), b = text.find('"', a + 1);
+  std::string lib = text.substr(a + 1, b - a - 1);
+  if (!lib.empty() && lib[0] == '.') lib = monadoManifest.substr(0, monadoManifest.rfind('/') + 1) + lib;
+  mkdir((tmp + "/SteamVR").c_str(), 0700);
+  const std::string out = tmp + "/SteamVR/steamxr_linux64.json";
+  f = fopen(out.c_str(), "wb");
+  if (!f) return "";
+  fprintf(f, "{ \"file_format_version\": \"1.0.0\", \"runtime\": { \"name\": \"SteamVR\", \"library_path\": \"%s\" } }\n", lib.c_str());
+  fclose(f);
+  return out;
+}
 
 // ============================================================================================
 // Fake state
@@ -952,6 +1007,7 @@ struct LinuxXRStats {  // mirror of src/unity/native_api.cpp
   float headsetFps, appFps, waitFrameMs, submitMs, displayPeriodMs, renderScale;
   int eyeWidth, eyeHeight, singlePass, vulkanChecked, vulkanComplete;
   long long swapchainFormat;
+  unsigned long long framesCopied, framesEnded, framesLate, posesMatched, posesFallback;
 };
 
 struct Plugin {
@@ -1035,6 +1091,12 @@ void checkStatsAndLog() {
   // lxr::logf from the library itself (the symbol is exported), so the message goes through its logging
   using LogFn = void (*)(int, const char*, ...);
   auto pluginLog = reinterpret_cast<LogFn>(dlsym(P.lib, "_ZN3lxr4logfENS_8LogLevelEPKcz"));
+#ifdef LINUXXR_TEST_HIDDEN_SYMBOLS
+  if (!pluginLog) {  // release builds export the Unity entry points only
+    std::printf("  (console forwarding not checked: lxr::logf is not exported in this build)\n");
+    return;
+  }
+#endif
   CHECK(pluginLog != nullptr);
   if (!pluginLog) return;
   P.setConsoleForwarding(1);
@@ -1658,6 +1720,27 @@ void play(int round, Mode mode) {
 
 }  // namespace
 
+// SteamVR mode "nolayer"/"notrunning": Start has to fail without a crash and without touching the runtime.
+void playRefused(const std::string& mode) {
+  std::printf("[Play: SteamVR %s] must be refused\n", mode.c_str());
+  const UnityLifecycleProvider& dl = g.displayLifecycle.provider;
+  const int errorsBefore = g.traceErrors;
+  const auto readyBefore = countLines("OpenXR ready");
+  CHECK_EQ(dl.Initialize(kDisplayHandle, dl.userData), kUnitySubsystemErrorCodeSuccess);
+  CHECK(dl.Start(kDisplayHandle, dl.userData) != kUnitySubsystemErrorCodeSuccess);
+  CHECK_EQ(status().sessionState, 0);
+  CHECK_EQ(countLines("OpenXR ready"), readyBefore);  // no new OpenXR instance
+  if (mode == "nolayer") {
+    CHECK(countLines("Unity was not started for SteamVR") >= 1);
+    CHECK(contains(diagnostics(), "Started for SteamVR: NO"));
+  } else {
+    CHECK(countLines("SteamVR is not running") >= 1);
+    CHECK_EQ(status().runtimeReachable, 0);
+    CHECK_EQ(g.traceErrors, errorsBefore);  // "SteamVR is off" is a warning, not an error
+  }
+  dl.Shutdown(kDisplayHandle, dl.userData);
+}
+
 // ============================================================================================
 // main
 // ============================================================================================
@@ -1675,7 +1758,8 @@ int main(int argc, char** argv) {
 
   // ---- Prerequisites: otherwise SKIP ----
   const char* manifestEnv = getenv("LINUXXR_TEST_MONADO_MANIFEST");
-  const std::string manifest = manifestEnv && *manifestEnv ? manifestEnv : "/usr/share/openxr/1/openxr_monado.json";
+  std::string manifest = manifestEnv && *manifestEnv ? manifestEnv : "/usr/share/openxr/1/openxr_monado.json";
+  const std::string steamVR = testSteamVRMode();
   if (!inPath("monado-service")) {
     std::printf("SKIP: monado-service not in PATH - Monado integration test skipped\n");
     return kExitSkip;
@@ -1709,6 +1793,12 @@ int main(int argc, char** argv) {
   chmod(runtimeDir.c_str(), 0700);
   setenv("XDG_RUNTIME_DIR", runtimeDir.c_str(), 1);
   setenv("XDG_CACHE_HOME", cacheDir.c_str(), 1);
+  if (!steamVR.empty()) {
+    manifest = writeSteamVRManifest(tmp, manifest);
+    CHECK(!manifest.empty());
+    gVrserver.start();
+    atexit([] { gVrserver.stop(); });
+  }
   setenv("XR_RUNTIME_JSON", manifest.c_str(), 1);
   setenv("LINUXXR_RUNTIME", manifest.c_str(), 1);
   unsetenv("LINUXXR_FLIP_Y");
@@ -1816,7 +1906,11 @@ int main(int argc, char** argv) {
   K.vkGetPhysicalDeviceMemoryProperties(K.physicalDevice, &K.memProps);
 
   CHECK(extensionString(pre.GetVulkanDeviceExtensions, pre.userData, devStr));
-  const V devExts = splitSpaces(devStr);
+  V devExts = splitSpaces(devStr);
+  if (!steamVR.empty()) {
+    std::printf("  (SteamVR mode: device is created without any of them)\n");
+    devExts.clear();
+  }
   std::printf("  Device extensions: %s\n", devStr.c_str());
 
   uint32_t qfCount = 0;
@@ -1881,7 +1975,13 @@ int main(int argc, char** argv) {
   const bool lifecycleOk = g.displayLifecycle.registered && g.inputLifecycle.registered;
 
   // ---- Play 1 and Play 2 (Play -> Stop -> Play in the Editor) ----
-  if (lifecycleOk) {
+  if (lifecycleOk && (steamVR == "nolayer" || steamVR == "notrunning")) {
+    if (steamVR == "notrunning") {
+      gVrserver.stop();
+      usleep(2200 * 1000);  // the plugin caches the answer for 2 s
+    }
+    playRefused(steamVR);
+  } else if (lifecycleOk) {
     // argv[2] selects runs: "1" full, "2" async queue, "3" Monado dies; default "12"
     const std::string sel = argc > 2 ? argv[2] : "12";
     auto wanted = [&](int n) { return sel.find(static_cast<char>('0' + n)) != std::string::npos; };
@@ -1904,7 +2004,7 @@ int main(int argc, char** argv) {
   std::printf("  Trace: %d messages, %d warnings, %d errors\n", g.traceTotal, g.traceWarnings, g.traceErrors);
   for (auto& l : g.traceWarnLines) std::printf("  Warning: %s\n", l.c_str());
   for (auto& l : g.traceErrorLines) std::fprintf(stderr, "  Error trace: %s\n", l.c_str());
-  CHECK(countLines("First image") >= 1);
+  if (steamVR.empty() || steamVR == "ok") CHECK(countLines("First image") >= 1);
   for (auto& l : g.traceLines)
     if (contains(l, "First image")) std::printf("  %s\n", l.c_str());
 

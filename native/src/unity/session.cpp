@@ -4,11 +4,15 @@
 // Created when the first subsystem starts (Play), destroyed when the last one stops.
 
 #include <chrono>
+#include <cstdlib>
+#include <string>
+#include <vector>
 
 #include "IUnityGraphics.h"
 #include "IUnityGraphicsVulkan.h"
 #include "core/log.h"
 #include "core/vk_api.h"
+#include "core/vk_layer_query.h"
 #include "core/vk_requirements.h"
 #include "unity/provider_context.h"
 
@@ -27,12 +31,34 @@ IUnityGraphicsVulkan* unityVulkan() {
   return c.interfaces->Get<IUnityGraphicsVulkan>();
 }
 
+// Device extensions Unity's VkDevice really has, as reported by the SteamVR Vulkan layer; false without the layer.
+static bool enabledDeviceExtensions(const UnityVulkanInstance& ui, std::vector<std::string>& out) {
+  if (!ui.instance || !ui.device) return false;
+  loadVulkanInstanceFunctions(ui.instance);
+  if (!vk().vkGetDeviceProcAddr) return false;
+  auto fn = reinterpret_cast<PFN_lxrEnabledExtensions>(vk().vkGetDeviceProcAddr(ui.device, kEnabledExtensionsFunction));
+  const char* list = fn ? fn(ui.device) : nullptr;
+  if (!list) return false;
+  out = splitExtensions(list);
+  return true;
+}
+
+int steamVRDeviceState() {
+  IUnityGraphicsVulkan* vkIf = unityVulkan();
+  if (!vkIf) return -1;
+  UnityVulkanInstance ui = vkIf->Instance();
+  if (!ui.device) return -1;
+  std::vector<std::string> enabled;
+  return enabledDeviceExtensions(ui, enabled) && containsExtension(enabled, kTimelineFeatureToken) ? 1 : 0;
+}
+
 // Does Unity's VkDevice have the extensions the OpenXR runtime needs?
 // Vulkan has no query for the extensions a device was created with, but device-level functions of an
 // extension that was not enabled resolve to nullptr via vkGetDeviceProcAddr. Extensions without
 // functions (e.g. VK_KHR_dedicated_allocation) cannot be checked this way and are skipped.
 // Unity's Editor device already enables everything WiVRn needs except the optional timeline semaphores.
-static void checkUnityVulkanDevice(const UnityVulkanInstance& ui) {
+// Returns false if the session must not be created: SteamVR crashes the Editor instead of reporting an error.
+static bool checkUnityVulkanDevice(const UnityVulkanInstance& ui) {
   auto& c = context();
   struct Probe {
     const char* ext;
@@ -51,6 +77,14 @@ static void checkUnityVulkanDevice(const UnityVulkanInstance& ui) {
   if (haveReq) saveRequirementsCache(defaultRequirementsCachePath(), req);
   auto supported = vkAvailableDeviceExtensions(ui.physicalDevice);
   std::string missingReq, missingOpt;
+  const bool steamVR = c.xr.runtime().kind == RuntimeKind::SteamVR;
+  std::vector<std::string> enabled;
+  if (steamVR && haveReq && enabledDeviceExtensions(ui, enabled)) {
+    // Exact list from the layer, so extensions without functions are covered as well.
+    for (const auto& e : req.deviceExtensions)
+      if (!containsExtension(enabled, e) && containsExtension(supported, e))
+        LXR_WARN("SteamVR asks for the Vulkan extension %s, which Unity's device does not have", e.c_str());
+  }
   for (const auto& p : probes) {
     bool wanted = p.optional || !haveReq || containsExtension(req.deviceExtensions, p.ext);
     if (!wanted || !containsExtension(supported, p.ext)) continue;  // GPU can't do it -> doesn't count
@@ -67,10 +101,12 @@ static void checkUnityVulkanDevice(const UnityVulkanInstance& ui) {
   if (!missingReq.empty()) {
     LXR_WARN("Unity's Vulkan device lacks extensions the runtime needs: %s - the image may stay black.",
              missingReq.c_str());
+    if (steamVR) return false;
   } else {
     LXR_INFO("Vulkan: Unity's device has all required extensions%s%s", missingOpt.empty() ? "" : " (optional missing: ",
              missingOpt.empty() ? "" : (missingOpt + ")").c_str());
   }
+  return true;
 }
 
 static bool createSessionLocked() {
@@ -98,6 +134,17 @@ static bool createSessionLocked() {
     s = c.settings;
   }
 
+  // SteamVR needs timeline semaphores on Unity's device and crashes the whole Editor without them. Only the Vulkan
+  // layer can turn them on, so without it do not even connect.
+  const char* skip = std::getenv("LINUXXR_SKIP_STEAMVR_CHECK");
+  if (selectRuntime(s.runtime).kind == RuntimeKind::SteamVR && steamVRDeviceState() != 1 &&
+      !(skip && std::string(skip) == "1")) {
+    LXR_ERROR("Unity was not started for SteamVR, so VR stays off (SteamVR would crash the Editor). "
+              "Open Window > XR > LinuxXR Setup and click 'Restart Unity for SteamVR'.");
+    c.setError("Unity was not started for SteamVR - use 'Restart Unity for SteamVR' in the setup window");
+    return false;
+  }
+
   XrContextConfig cfg;
   cfg.appName = "Unity Editor (LinuxXR)";
   cfg.engineName = "Unity";
@@ -110,7 +157,11 @@ static bool createSessionLocked() {
     return false;
   }
 
-  checkUnityVulkanDevice(ui);
+  if (!checkUnityVulkanDevice(ui)) {
+    c.setError("Unity's Vulkan device lacks extensions SteamVR needs - VR stays off");
+    c.xr.destroy();
+    return false;
+  }
 
   VulkanBinding b;
   b.instance = ui.instance;

@@ -8,11 +8,12 @@ namespace Tyroonis.XR.LinuxXR
 {
     public enum LinuxXRRuntime
     {
-        [InspectorName("Automatic (prefer WiVRn)")] Auto,
+        [InspectorName("Automatic (prefer SteamVR)")] Auto,
         WiVRn,
         Monado,
         [InspectorName("Active runtime (active_runtime.json)")] ActiveRuntime,
-        [InspectorName("Custom manifest path")] Custom
+        [InspectorName("Custom manifest path")] Custom,
+        SteamVR   // last: the values are stored as numbers in existing projects
     }
 
     public enum LinuxXRTrackingOrigin
@@ -78,6 +79,7 @@ namespace Tyroonis.XR.LinuxXR
             {
                 switch (runtime)
                 {
+                    case LinuxXRRuntime.SteamVR: return "steamvr";
                     case LinuxXRRuntime.WiVRn: return "wivrn";
                     case LinuxXRRuntime.Monado: return "monado";
                     case LinuxXRRuntime.ActiveRuntime: return "active";

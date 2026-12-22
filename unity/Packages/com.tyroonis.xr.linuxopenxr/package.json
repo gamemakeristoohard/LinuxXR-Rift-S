@@ -1,13 +1,15 @@
 {
   "name": "com.tyroonis.xr.linuxopenxr",
-  "displayName": "LinuxXR (OpenXR for Linux Editor)",
-  "version": "0.3.4",
+  "displayName": "LinuxXR-Rift-S (OpenXR for Linux Editor)",
+  "version": "0.3.4-rifts.1",
   "unity": "6000.0",
-  "description": "Unity XR provider for the Linux Editor: press Play and run your VR project on a Meta Quest through WiVRn (OpenXR + Vulkan) - no SteamVR, no Meta Link. Editor-only; Android builds keep using Unity OpenXR.",
+  "description": "Unity XR provider for the Linux Editor: press Play and see your VR project in an Oculus Rift S (or another SteamVR headset) through SteamVR, or in a Meta Quest through WiVRn. OpenXR + Vulkan, Editor-only. Modified version of LinuxXR by Tyroonis.",
   "keywords": [
     "xr",
     "openxr",
     "linux",
+    "steamvr",
+    "rift-s",
     "wivrn",
     "monado",
     "vulkan",

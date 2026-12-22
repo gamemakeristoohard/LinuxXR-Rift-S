@@ -121,9 +121,14 @@ namespace Tyroonis.XR.LinuxXR.Editor
                     .Select(l => l.Split('\t')).Where(p => p.Length >= 4).ToArray();
                 Add(runtimes.Length > 0 ? Check.Ok : Check.Fail, "OpenXR runtime",
                     runtimes.Length > 0 ? $"{runtimes[0][0]} ({runtimes[0][1]})" + (runtimes.Length > 1 ? $" +{runtimes.Length - 1} more" : "")
-                                        : "none found – install WiVRn" + (InFlatpak ? " and allow Flatpak access (Setup wizard)" : " (Setup wizard)"));
+                                        : "none found – install SteamVR or WiVRn" + (InFlatpak ? " and allow Flatpak access (Setup wizard)" : " (Setup wizard)"));
                 Add(m_Status.runtimeReachable != 0 ? Check.Ok : Check.Warn, "Headset",
-                    m_Status.runtimeReachable != 0 ? "connected" : "not connected – start WiVRn and open the WiVRn app on the Quest");
+                    m_Status.runtimeReachable != 0 ? (LinuxXRNative.UsesSteamVR ? "SteamVR is running" : "connected")
+                        : LinuxXRNative.UsesSteamVR ? "SteamVR is not running – start it from Steam"
+                        : "not connected – start WiVRn and open the WiVRn app on the Quest");
+                if (LinuxXRNative.UsesSteamVR)
+                    Add(LinuxXRNative.StartedForSteamVR ? Check.Ok : Check.Fail, "For SteamVR",
+                        LinuxXRNative.StartedForSteamVR ? "yes" : "no – open the Setup wizard ('Restart Unity for SteamVR')");
             }
             if (InFlatpak)
                 Add(Check.Info, "Flatpak", "Editor runs in the Unity Hub Flatpak – WiVRn socket: " + LinuxXRIssueReport.WiVRnSocketState());
@@ -263,9 +268,11 @@ namespace Tyroonis.XR.LinuxXR.Editor
         {
             int fails = m_Setup.Count(i => i.state == Check.Fail);
             if (fails > 0) return $"<color=#e06c6c>{fails} setup problem{(fails == 1 ? "" : "s")} – see below.</color>";
-            if (m_HasStats && m_Stats.sessionActive != 0) return "<color=#6cc070>Streaming to the headset.</color>";
+            if (m_HasStats && m_Stats.sessionActive != 0) return "<color=#6cc070>Running in the headset.</color>";
             if (m_Status.runtimeReachable != 0) return "<color=#6cc070>Ready – press Play.</color>";
-            return "<color=#d8b04c>Ready once the headset is connected through WiVRn.</color>";
+            return LinuxXRNative.UsesSteamVR
+                ? "<color=#d8b04c>Ready once SteamVR is running.</color>"
+                : "<color=#d8b04c>Ready once the headset is connected through WiVRn.</color>";
         }
 
         static string StateName(int s) => s == 2 ? "running" : s == 1 ? "initialized" : "off";
