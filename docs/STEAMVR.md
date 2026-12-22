@@ -18,7 +18,7 @@ Not tried on a real headset yet. This is the first test, so start with a new, em
 ## Set it up, once per project
 
 1. In Unity Hub, make a new project from the **VR** template with Unity 6.
-2. Open **Window > Package Manager**, press **+**, choose **Install package from tarball** (some versions say **Add**) and pick `com.tyroonis.xr.linuxopenxr-0.3.4-rifts.1.tgz`. "Package is not signed" is only a warning. Keep the file where it is, because the project points to it.
+2. Open **Window > Package Manager**, press **+**, choose **Install package from tarball** (some versions say **Add**) and pick `com.tyroonis.xr.linuxopenxr-0.3.4-rifts.1.tgz`. "Package is not signed" is only a warning. Don't use **Install package from git URL**, because that gives the original version without SteamVR. Keep the file where it is, because the project points to it.
 3. The **LinuxXR Setup** window opens. If it doesn't, use **Window > XR > LinuxXR Setup**.
 4. Press **Enable LinuxXR**, and **Disable them on this tab** if it shows up.
 5. Press **Restart Unity for SteamVR**. Unity closes and opens again by itself.

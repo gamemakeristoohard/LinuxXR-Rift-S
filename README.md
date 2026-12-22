@@ -10,6 +10,9 @@
 > **Status: not yet tested with real SteamVR or a real Rift S.** Tested so far: against the Monado runtime standing in for SteamVR,
 > with a simulated Unity host.
 >
+> **Install it from the `.tgz` file.** The git URLs further down, and this repository's `upm` branch, still give the original
+> LinuxXR without the SteamVR changes. To build the `.tgz` yourself: `./scripts/build-native.sh && ./scripts/pack-unity-package.sh`.
+>
 > **Setup and first test: [docs/STEAMVR.md](docs/STEAMVR.md).** The rest of this page is LinuxXR's own documentation for the Quest.
 
 What this version changes:
